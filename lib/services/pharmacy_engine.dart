@@ -98,16 +98,23 @@ class PharmacyEngine {
     double discountAmount = 0,
     double vatAmount = 0,
   }) {
-    final mult = medicine.multiplierFor(unitType);
-    final paidBase = max(0, paidQty) * mult;
-    final freeBase = max(0, freeQty) * mult;
-    final totalBase = paidBase + freeBase;
+    final int mult = medicine.multiplierFor(unitType);
+    final int paidUnits = paidQty < 0 ? 0 : paidQty;
+    final int freeUnits = freeQty < 0 ? 0 : freeQty;
+    final double rate = ratePerPaidUnit < 0 ? 0.0 : ratePerPaidUnit;
+    final double discount = discountAmount < 0 ? 0.0 : discountAmount;
+    final double vat = vatAmount < 0 ? 0.0 : vatAmount;
 
-    final gross = max(0, paidQty) * max(0.0, ratePerPaidUnit);
-    final netTotal = max(0.0, gross - max(0.0, discountAmount) + max(0.0, vatAmount));
+    final int paidBase = paidUnits * mult;
+    final int freeBase = freeUnits * mult;
+    final int totalBase = paidBase + freeBase;
 
-    final nominal = paidBase > 0 ? (gross / paidBase) : 0.0;
-    final realCost = totalBase > 0 ? (netTotal / totalBase) : 0.0;
+    final double gross = paidUnits * rate;
+    final double rawNet = gross - discount + vat;
+    final double netTotal = rawNet < 0 ? 0.0 : rawNet;
+
+    final double nominal = paidBase > 0 ? (gross / paidBase) : 0.0;
+    final double realCost = totalBase > 0 ? (netTotal / totalBase) : 0.0;
 
     return PurchaseRealCostResult(
       totalPaidBaseUnits: paidBase,
