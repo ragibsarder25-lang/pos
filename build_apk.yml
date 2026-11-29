@@ -1,0 +1,109 @@
+name: Build PharmaCare BD Flutter APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Analyze, Test & Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Flutter version
+        run: flutter --version
+
+      - name: Generate Android project scaffolding if missing
+        run: |
+          if [ ! -d "android" ]; then
+            echo "Android folder not found. Scaffolding Android platform files safely..."
+            mkdir -p /tmp/app_backup
+            cp -r lib /tmp/app_backup/
+            cp pubspec.yaml /tmp/app_backup/
+            if [ -d test ]; then cp -r test /tmp/app_backup/; fi
+            if [ -f analysis_options.yaml ]; then cp analysis_options.yaml /tmp/app_backup/; fi
+            if [ -f README.md ]; then cp README.md /tmp/app_backup/; fi
+
+            flutter create --platforms=android --org com.pharmacare.bd --project-name pharmacare_bd .
+
+            rm -rf lib test
+            cp -r /tmp/app_backup/lib ./lib
+            cp /tmp/app_backup/pubspec.yaml ./pubspec.yaml
+            if [ -d /tmp/app_backup/test ]; then cp -r /tmp/app_backup/test ./test; fi
+            if [ -f /tmp/app_backup/analysis_options.yaml ]; then cp /tmp/app_backup/analysis_options.yaml ./analysis_options.yaml; fi
+            if [ -f /tmp/app_backup/README.md ]; then cp /tmp/app_backup/README.md ./README.md; fi
+
+            python3 - << 'EOF'
+          import os, re
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = f.read()
+
+          permissions = [
+              '<uses-permission android:name="android.permission.INTERNET"/>',
+              '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>',
+              '<uses-permission android:name="android.permission.CAMERA"/>',
+          ]
+          missing = [p for p in permissions if p not in manifest]
+          if missing:
+              inject = "\n    ".join(missing) + "\n    "
+              manifest = manifest.replace("<application", inject + "<application", 1)
+
+          manifest = re.sub(
+              r'android:label="[^"]*"',
+              'android:label="PharmaCare BD"',
+              manifest,
+              count=1,
+          )
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(manifest)
+
+          for gradle_path in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
+              if os.path.exists(gradle_path):
+                  with open(gradle_path, "r", encoding="utf-8") as f:
+                      content = f.read()
+                  content = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', content)
+                  content = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', content)
+                  with open(gradle_path, "w", encoding="utf-8") as f:
+                      f.write(content)
+          EOF
+          fi
+
+      - name: Install Dart & Flutter dependencies
+        run: flutter pub get
+
+      - name: Run Flutter analyzer
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run Unit Tests
+        run: |
+          if [ -d test ]; then flutter test; else echo "No tests, skipping"; fi
+
+      - name: Build Android Release APK
+        run: flutter build apk --release
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pharmacare-bd-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
